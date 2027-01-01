@@ -46,3 +46,8 @@ This is a numerical approximation to a derivative. If no timestamp is supplied, 
 ## Limitations
 
 Anomaly detection finds records that differ from the data pattern. Unusual does not automatically mean harmful, and normal-looking records are not guaranteed safe. Results depend on data quality, selected features, sampling intervals, and model settings. This is a learning prototype, not a production security product.
+
+
+## Interface theme
+
+The app uses Streamlit’s standard light layout with neutral colors and default controls.
