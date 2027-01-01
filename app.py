@@ -6,7 +6,9 @@ from data_generator import generate_sample_data
 
 st.set_page_config(page_title="NetGuard", page_icon="🛡️", layout="wide")
 st.title("🛡️ NetGuard")
+st.markdown("**Nihar Thakkar & Code4Impact**  \nClarksburg High School")
 st.caption("A defensive network-traffic anomaly detection demo using synthetic or authorized CSV data.")
+st.markdown("NetGuard also estimates **traffic rates of change** using numerical derivatives (finite differences). With timestamps, rates are measured per minute.")
 
 with st.sidebar:
     st.header("Detection settings")
@@ -32,7 +34,7 @@ if uploaded is not None:
 df = st.session_state.get("traffic_df")
 if df is None:
     st.info("Click **Generate sample dataset** to explore NetGuard, or upload a CSV with numeric traffic features.")
-    st.markdown("Expected columns include numeric fields such as `duration`, `bytes_sent`, `bytes_received`, `packets`, and `connection_rate`.")
+    st.markdown("Expected columns include numeric fields such as `duration`, `bytes_sent`, `bytes_received`, `packets`, and `connection_rate`. A `timestamp` column lets NetGuard calculate rates per minute.")
     st.stop()
 
 st.write("Preview")
@@ -44,10 +46,14 @@ if st.button("Analyze traffic", type="primary"):
         features = prepare_features(df)
         results, model = run_detector(features, algorithm, contamination)
         output = df.copy()
+        for feature_name in features.columns:
+            if feature_name not in output.columns:
+                output[feature_name] = features[feature_name].values
         output["anomaly_score"] = results["anomaly_score"].values
         output["is_anomaly"] = results["is_anomaly"].values
         st.session_state["results_df"] = output
         st.session_state["feature_columns"] = list(features.columns)
+        st.session_state["feature_data"] = features
         st.success("Analysis complete.")
     except Exception as exc:
         st.error(f"Analysis failed: {exc}")
@@ -74,6 +80,15 @@ if result is not None:
                              title="Traffic volume: sent vs. received")
         st.plotly_chart(scatter, use_container_width=True)
 
+    rate_columns = [c for c in ["bytes_sent_rate", "bytes_received_rate"] if c in result.columns]
+    if rate_columns:
+        st.markdown("### 3. Calculus: traffic rate of change")
+        st.caption("These numerical derivatives estimate how quickly traffic volume changes. Units are bytes per minute when timestamps are available; otherwise, bytes per row.")
+        rate_long = result[["timestamp", *rate_columns]].melt(id_vars="timestamp", var_name="measurement", value_name="rate") if "timestamp" in result.columns else result[rate_columns].reset_index(names="record").melt(id_vars="record", var_name="measurement", value_name="rate")
+        x_axis = "timestamp" if "timestamp" in result.columns else "record"
+        rate_fig = px.line(rate_long, x=x_axis, y="rate", color="measurement", title="Estimated traffic rate of change")
+        st.plotly_chart(rate_fig, use_container_width=True)
+
     st.markdown("### Highest-scoring records")
     st.dataframe(result.sort_values("anomaly_score", ascending=False).head(20),
                  use_container_width=True)
@@ -84,7 +99,7 @@ if result is not None:
 
     metrics = evaluate_if_labeled(result)
     if metrics:
-        st.subheader("3. Evaluation")
+        st.subheader("4. Evaluation")
         st.caption("Metrics are shown only when the uploaded data contains a ground-truth `label` column (1 = anomaly, 0 = normal).")
         m1, m2, m3 = st.columns(3)
         m1.metric("Precision", f"{metrics['precision']:.3f}")

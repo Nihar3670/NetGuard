@@ -8,29 +8,54 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import make_pipeline
 from sklearn.metrics import precision_score, recall_score, f1_score
 
-DEFAULT_FEATURES = [
-    "duration", "bytes_sent", "bytes_received", "packets",
-    "connection_rate", "failed_connections"
-]
 
 def prepare_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Select numeric features and safely prepare them for anomaly detection."""
+    """Prepare numeric features and add finite-difference traffic rates.
+
+    If a timestamp column exists, rates are measured per minute. Otherwise,
+    rates are measured per record, assuming rows are in time order.
+    """
     if df.empty:
         raise ValueError("The uploaded dataset is empty.")
-    numeric = df.select_dtypes(include=[np.number]).drop(columns=["label"], errors="ignore")
+
+    numeric = df.select_dtypes(include=[np.number]).drop(columns=["label"], errors="ignore").copy()
     if numeric.shape[1] == 0:
         raise ValueError("The CSV needs at least one numeric feature column.")
+
+    timestamp_col = next((c for c in df.columns if c.lower() in {"timestamp", "time", "datetime"}), None)
+    time_values = None
+    if timestamp_col is not None:
+        parsed = pd.to_datetime(df[timestamp_col], errors="coerce", utc=True)
+        if parsed.notna().all():
+            seconds = parsed.astype("int64").to_numpy(dtype=float) / 1e9
+            elapsed = np.diff(seconds, prepend=np.nan) / 60.0
+            elapsed[0] = np.nan
+            elapsed[~np.isfinite(elapsed) | (elapsed <= 0)] = np.nan
+            time_values = elapsed
+
+    # A numerical derivative approximates the instantaneous rate of change.
+    # For timestamped data, the denominator is elapsed minutes; otherwise,
+    # one row is treated as one sampling interval.
+    for source, target in [("bytes_sent", "bytes_sent_rate"),
+                           ("bytes_received", "bytes_received_rate")]:
+        if source in numeric.columns:
+            changes = numeric[source].diff().to_numpy(dtype=float)
+            if time_values is not None:
+                changes = changes / time_values
+            numeric[target] = changes
+
     numeric = numeric.replace([np.inf, -np.inf], np.nan)
-    # Remove columns with no usable values.
     numeric = numeric.dropna(axis=1, how="all")
     if numeric.shape[1] == 0:
         raise ValueError("No numeric columns contain usable values.")
     return numeric
 
+
 def run_detector(features: pd.DataFrame, algorithm: str, contamination: float):
     """Return normalized anomaly scores (higher means more unusual) and flags."""
     if len(features) < 5:
         raise ValueError("Please provide at least 5 records.")
+
     if algorithm == "Isolation Forest":
         model = make_pipeline(
             SimpleImputer(strategy="median"),
@@ -74,9 +99,9 @@ def run_detector(features: pd.DataFrame, algorithm: str, contamination: float):
     })
     return result, model
 
+
 def evaluate_if_labeled(result: pd.DataFrame):
-    """Calculate metrics only when genuine labels are present in the supplied data."""
-    # This function expects the caller to pass a result frame containing label.
+    """Calculate metrics only when genuine ground-truth labels are present."""
     if "label" not in result.columns:
         return None
     y_true = pd.to_numeric(result["label"], errors="coerce")
